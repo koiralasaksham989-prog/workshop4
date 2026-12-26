@@ -1,13 +1,60 @@
+<?php
+
+require __DIR__ . '/connect.php';
+
+$search = trim($_GET['q'] ?? '');
+$filter = trim($_GET['filter'] ?? '');
+$page = max(1, (int) ($_GET['page'] ?? 1));
+$perPage = 10;
+
+$where = [];
+$params = [];
+
+if ($search !== '') {
+    $where[] = 'm.course_name LIKE :search';
+    $params['search'] = '%' . $search . '%';
+}
+
+if ($filter !== '') {
+    $where[] = 'm.course_name = :filter';
+    $params['filter'] = $filter;
+}
+
+$whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+$fromSql = ' FROM Course m';
+
+$count = $pdo->prepare('SELECT COUNT(*)' . $fromSql . $whereSql);
+$count->execute($params);
+$totalRecords = (int) $count->fetchColumn();
+$totalPages = max(1, (int) ceil($totalRecords / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
+$sql = 'SELECT m.course_id, m.course_name, m.description, m.image, m.image_alt, m.learning_url'
+    . $fromSql . $whereSql
+    . ' ORDER BY m.course_id DESC LIMIT :limit OFFSET :offset';
+
+$stmt = $pdo->prepare($sql);
+foreach ($params as $key => $value) {
+    $stmt->bindValue(':' . $key, $value);
+}
+$stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+$stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+$stmt->execute();
+$rows = $stmt->fetchAll();
+
+$filterStmt = $pdo->query('SELECT DISTINCT course_name FROM Course ORDER BY course_name ASC');
+$filterOptions = $filterStmt->fetchAll(PDO::FETCH_COLUMN);
+
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>StudyHub Learning Platform</title>
-
     <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
 
     <!-- Header -->
@@ -18,8 +65,9 @@
         <!-- Navigation -->
         <nav>
             <ul>
-                <li><a href="#home">Home</a></li>
+                <li><a href="index.php">Home</a></li>
                 <li><a href="#resources">Resources</a></li>
+                <li><a href="add.php">Add Course</a></li>
                 <li><a href="#materials">Study Materials</a></li>
                 <li><a href="#video">Video</a></li>
                 <li><a href="#audio">Audio</a></li>
@@ -51,56 +99,81 @@
             <section id="resources">
                 <h2>Learning Resources</h2>
 
-                <div class="resource-grid">
+                <form class="search-form" method="get" action="index.php">
+                    <input
+                        type="search"
+                        name="q"
+                        placeholder="Search courses..."
+                        value="<?= htmlspecialchars($search) ?>">
 
-                    <article class="card">
-                        <img
-                            src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3"
-                            alt="Computer used for web development">
+                    <select name="filter" aria-label="Filter by course name">
+                        <option value="">All Courses</option>
+                        <?php foreach ($filterOptions as $option): ?>
+                            <option
+                                value="<?= htmlspecialchars($option) ?>"
+                                <?= $filter === $option ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($option) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
 
-                        <h3>Web Development</h3>
+                    <button type="submit">Search</button>
+                    <a class="btn-secondary" href="index.php">Reset</a>
+                </form>
 
-                        <p>
-                            Learn HTML, CSS, and website design.
-                        </p>
+                <section class="resource-grid">
 
-                        <a href="https://www.w3schools.com/html/">
-                            Learn HTML
-                        </a>
-                    </article>
+                    <?php if (!$rows): ?>
+                        <p class="empty-state">No records found.</p>
+                    <?php endif; ?>
 
-                    <article class="card">
-                        <img
-                            src="https://images.unsplash.com/photo-1509228468518-180dd4864904"
-                            alt="Mathematics study and calculations">
+                    <?php foreach ($rows as $row): ?>
+                        <article class="card">
+                            <?php if (!empty($row['image'])): ?>
+                                <?php
+                                    $imgSrc = preg_match('#^https?://#i', $row['image'])
+                                        ? $row['image']
+                                        : 'uploads/' . rawurlencode($row['image']);
+                                ?>
+                                <img
+                                    src="<?= htmlspecialchars($imgSrc) ?>"
+                                    alt="<?= htmlspecialchars($row['image_alt'] ?? '') ?>">
+                            <?php endif; ?>
 
-                        <h3>Mathematics</h3>
+                            <h3><?= htmlspecialchars($row['course_name']) ?></h3>
 
-                        <p>
-                            Practice mathematics and solve problems.
-                        </p>
+                            <p><?= htmlspecialchars($row['description'] ?? '') ?></p>
 
-                        <a href="https://www.khanacademy.org/math">
-                            Learn Mathematics
-                        </a>
-                    </article>
+                            <?php if (!empty($row['learning_url']) && preg_match('#^https?://#i', $row['learning_url'])): ?>
+                                <a class="card-learn-link" href="<?= htmlspecialchars($row['learning_url']) ?>">
+                                    Learn More
+                                </a>
+                            <?php endif; ?>
 
-                    <article class="card">
-                        <img
-                            src="https://images.unsplash.com/photo-1532094349884-543bc11b234d"
-                            alt="Science laboratory equipment">
+                            <div class="card-actions">
+                                <a href="edit.php?id=<?= (int) $row['course_id'] ?>">Edit</a>
+                                <a class="btn-danger" href="delete.php?id=<?= (int) $row['course_id'] ?>">Delete</a>
+                            </div>
+                        </article>
+                    <?php endforeach; ?>
 
-                        <h3>Science</h3>
+                </section>
 
-                        <p>
-                            Explore science and technology topics.
-                        </p>
-
-                        <a href="https://www.khanacademy.org/science">
-                            Learn Science
-                        </a>
-                    </article>
-
+                <div class="pagination" aria-label="Pagination">
+                    <?php for ($i = 1; $i <= $totalPages; $i++): ?>
+                        <?php
+                            $linkParams = ['page' => $i];
+                            if ($search !== '') {
+                                $linkParams['q'] = $search;
+                            }
+                            if ($filter !== '') {
+                                $linkParams['filter'] = $filter;
+                            }
+                            $url = 'index.php?' . http_build_query($linkParams);
+                            $activeClass = $i === $page ? ' class="active" aria-current="page"' : '';
+                            echo '<a href="' . htmlspecialchars($url) . '"' . $activeClass . '>' . $i . '</a> ';
+                        ?>
+                    <?php endfor; ?>
                 </div>
             </section>
 
@@ -178,7 +251,7 @@
 
                     <audio controls>
                         <source
-                            src="C:\Users\itdep\OneDrive\Documents\y2 workshop1 full\audio\html-lesson (1).mp3"
+                            src="audio/html-lesson%20(1).mp3"
                             type="audio/mpeg">
 
                         Your browser does not support audio.
@@ -235,168 +308,8 @@
             resources and useful study materials.
         </p>
 
-        <p>© 2026 StudyHub | Student Learning Platform</p>
+        <p>&copy; 2026 StudyHub | Student Learning Platform</p>
     </footer>
-
-</body>
-</html>
-
-
-
-
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Student Learning Resource Platform</title>
-
-    <link rel="stylesheet" href="style.css">
-</head>
-
-<body>
-
-<div class="container">
-
-    <main>
-
-        <!-- All Learning Resources -->
-        <section id="resources">
-
-            <h2>Learning Resources</h2>
-
-            <div class="resource-grid">
-
-                <?php foreach ($featuredCourses as $course): ?>
-
-                    <article class="card">
-
-                        <img
-                            src="<?php echo htmlspecialchars($course['image']); ?>"
-                            alt="<?php echo htmlspecialchars($course['alt']); ?>"
-                        >
-
-                        <h3>
-                            <?php echo htmlspecialchars($course['title']); ?>
-                        </h3>
-
-                        <p>
-                            <?php echo htmlspecialchars($course['description']); ?>
-                        </p>
-
-                        <p>
-                            Category:
-                            <?php echo htmlspecialchars($course['category']['Name']); ?>
-                        </p>
-
-                        <p>
-                            Level:
-                            <?php echo htmlspecialchars($course['category']['Level']); ?>
-                        </p>
-
-                        <p>
-                            Duration:
-                            <?php echo formatDuration((int) $course['category']['Length']); ?>
-                        </p>
-
-                        <a href="<?php echo htmlspecialchars($course['link']); ?>">
-                            Learn More
-                        </a>
-
-                    </article>
-
-                <?php endforeach; ?>
-
-            </div>
-
-        </section>
-
-
-        <!-- Beginner Courses -->
-        <section id="beginner-courses">
-
-            <h2>Beginner Courses</h2>
-
-            <div class="resource-grid">
-
-                <?php foreach ($beginnerCourses as $course): ?>
-
-                    <article class="card">
-
-                        <img
-                            src="<?php echo htmlspecialchars($course['image']); ?>"
-                            alt="<?php echo htmlspecialchars($course['alt']); ?>"
-                        >
-
-                        <h3>
-                            <?php echo htmlspecialchars($course['title']); ?>
-                        </h3>
-
-                        <p>
-                            <?php echo htmlspecialchars($course['description']); ?>
-                        </p>
-
-                        <p>
-                            Category:
-                            <?php echo htmlspecialchars($course['category']['Name']); ?>
-                        </p>
-
-                        <p>
-                            Duration:
-                            <?php echo formatDuration((int) $course['category']['Length']); ?>
-                        </p>
-
-                        <a href="<?php echo htmlspecialchars($course['link']); ?>">
-                            Learn More
-                        </a>
-
-                    </article>
-
-                <?php endforeach; ?>
-
-            </div>
-
-        </section>
-
-
-        <!-- Course at a Glance -->
-        <section id="course-summary">
-
-            <h2>Course at a Glance</h2>
-
-            <ul>
-
-                <?php foreach ($courseSummaries as $summary): ?>
-
-                    <li>
-                        <?php echo htmlspecialchars($summary); ?>
-                    </li>
-
-                <?php endforeach; ?>
-
-            </ul>
-
-        </section>
-
-
-        <!-- Total Study Time -->
-        <section id="total-study-time">
-
-            <h2>Total Study Time</h2>
-
-            <p>
-                Total study time:
-                <?php echo $totalWeeks; ?>
-                weeks
-            </p>
-
-        </section>
-
-    </main>
-
-</div>
 
 </body>
 </html>
